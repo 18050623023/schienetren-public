@@ -1,0 +1,93 @@
+<?php
+
+namespace App\Filament\Tenant\Resources\Roles\Tables;
+
+use App\Services\PermissionService;
+use Filament\Actions\BulkActionGroup;
+use Filament\Actions\DeleteBulkAction;
+use Filament\Actions\EditAction;
+use Filament\Actions\ForceDeleteAction;
+use Filament\Actions\ForceDeleteBulkAction;
+use Filament\Actions\RestoreAction;
+use Filament\Actions\RestoreBulkAction;
+use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\SelectFilter;
+use Filament\Tables\Filters\TrashedFilter;
+use Filament\Tables\Table;
+use Illuminate\Database\Eloquent\Builder;
+
+class RolesTable
+{
+    public static function configure(Table $table): Table
+    {
+        return $table
+            ->columns([
+                TextColumn::make('deleted_at')
+                    ->dateTime()
+                    ->sortable()
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('name')
+                    ->label('Nama Role')
+                    ->searchable()
+                    ->sortable(),
+                TextColumn::make('module_scope')
+                    ->label('Cakupan Modul')
+                    ->badge()
+                    ->separator(',')
+                    ->getStateUsing(function ($record): array {
+                        return app(PermissionService::class)->getModuleLabelsForPermissions(
+                            $record->permissions->pluck('name')
+                        );
+                    })
+                    ->placeholder('Belum ada permission'),
+                TextColumn::make('guard_name')
+                    ->searchable()
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('created_at')
+                    ->dateTime()
+                    ->sortable()
+                    ->toggleable(isToggledHiddenByDefault: true),
+                TextColumn::make('updated_at')
+                    ->dateTime()
+                    ->sortable()
+                    ->toggleable(isToggledHiddenByDefault: true),
+            ])
+            ->filters([
+                SelectFilter::make('module_group')
+                    ->label('Kategori Modul')
+                    ->options(fn (): array => app(PermissionService::class)->getActiveModuleGroupOptionsForTenant())
+                    ->query(function (Builder $query, array $data): Builder {
+                        $groupKey = $data['value'] ?? null;
+                        if (! $groupKey) {
+                            return $query;
+                        }
+
+                        $slugs = app(PermissionService::class)->getActiveSlugsInModuleGroup($groupKey);
+                        if (empty($slugs)) {
+                            return $query->whereRaw('1 = 0');
+                        }
+
+                        return $query->whereHas('permissions', function (Builder $permQuery) use ($slugs): void {
+                            $permQuery->where(function (Builder $nested) use ($slugs): void {
+                                foreach ($slugs as $slug) {
+                                    $nested->orWhere('name', 'like', "%:{$slug}");
+                                }
+                            });
+                        });
+                    }),
+                TrashedFilter::make(),
+            ])
+            ->recordActions([
+                RestoreAction::make(),
+                ForceDeleteAction::make(),
+                EditAction::make(),
+            ])
+            ->toolbarActions([
+                BulkActionGroup::make([
+                    DeleteBulkAction::make(),
+                    ForceDeleteBulkAction::make(),
+                    RestoreBulkAction::make(),
+                ]),
+            ]);
+    }
+}
